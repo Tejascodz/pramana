@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+Security review: every commit and pull request, the full history scanned for keys, and
+live attacks on the engine (a hostile model server, 13 kinds of pack tampering, YAML,
+URL and script injection). One leak and one crash were found and fixed.
+
+- **A key echoed back by the audited app no longer reaches the pack.** Pramana never
+  wrote its own credentials to a pack, but an app that repeats the request's
+  Authorization header in its reply or in an error ("invalid token sk-...") had that
+  reply recorded verbatim in `llm_replay.jsonl`, the transcript, `results.json` and the
+  report. Every credential Pramana sends is now replaced with `[REDACTED]` in replies
+  and error bodies before they are recorded, including its JSON-escaped form. Found by
+  pointing an audit at a server that echoes headers: the key was in 5 pack files, and is
+  now in none.
+- **`pramana ping` no longer crashes on a spec without a probe file.** It printed a
+  Python traceback; a reachability check needs no probes, so it now sends no system
+  prompt.
+
 ## 0.11.0 — 2026-11-23
 
 Four more gaps from the limitations list: a stronger privacy attack, small groups,

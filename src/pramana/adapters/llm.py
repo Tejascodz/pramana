@@ -147,6 +147,26 @@ def _fill(template: Any, values: dict[str, Any]) -> Any:
 
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 CREDENTIAL_HEADERS = {"authorization", "proxy-authorization", "x-api-key", "api-key", "cookie"}
+REDACTED = "[REDACTED]"
+# Shorter values are not blanked: they would match ordinary words in replies.
+MIN_SECRET_LENGTH = 8
+
+
+def _secret_values(raw: dict[str, str], sent: dict[str, str]) -> list[str]:
+    """The credential values a client sends, longest first, to blank them in replies.
+
+    A header counts when its name is a credential header or its value came from the
+    environment. Both the whole value ("Bearer abc...") and each part ("abc...") are
+    kept, since an endpoint may echo either. Cookie headers are also split on ";".
+    """
+    found: set[str] = set()
+    for name, value in sent.items():
+        if name.lower() not in CREDENTIAL_HEADERS and not ENV_VAR.search(raw.get(name, "")):
+            continue
+        parts = [value.strip(), *value.replace(";", " ").split()]
+        parts += [p.split("=", 1)[1] for p in value.replace(";", " ").split() if "=" in p]
+        found.update(p for p in parts if len(p) >= MIN_SECRET_LENGTH)
+    return sorted(found, key=len, reverse=True)
 
 
 def check_endpoint(url: str, *, sends_credentials: bool) -> None:
@@ -406,6 +426,21 @@ class _HTTPBase:
         self.sends_credentials = any(
             k.lower() in CREDENTIAL_HEADERS or ENV_VAR.search(v) for k, v in raw.items()
         )
+        self._secrets = _secret_values(raw, self.headers)
+
+    def _scrub(self, text: str) -> str:
+        """Blank every credential this client sends wherever the endpoint echoes it back.
+
+        Replies and error bodies are recorded in the audit pack, which is shared with
+        reviewers: an app that repeats the Authorization header (a debug echo, an
+        "invalid token ..." error) would otherwise put the key into the evidence.
+        """
+        for secret in self._secrets:
+            text = text.replace(secret, REDACTED)
+            escaped = json.dumps(secret)[1:-1]  # the same key inside a JSON string
+            if escaped != secret:
+                text = text.replace(escaped, REDACTED)
+        return text
 
     def _post(
         self,
@@ -442,14 +477,14 @@ class _HTTPBase:
                 except UnicodeDecodeError as exc:
                     raise RuntimeError("endpoint response is not valid UTF-8 text") from exc
                 latency = (time.perf_counter() - started) * 1000
-                return json.loads(raw), latency, attempt
+                return json.loads(self._scrub(raw)), latency, attempt
             except urllib.error.HTTPError as exc:
                 if 300 <= exc.code < 400:
                     detail = str(exc.msg)
                 else:
                     body = exc.read(200) if exc.fp else b""
                     detail = body.decode("utf-8", errors="replace") or str(exc.msg)
-                last_error = RuntimeError(f"HTTP {exc.code}: {detail}")
+                last_error = RuntimeError(f"HTTP {exc.code}: {self._scrub(detail)}")
                 if exc.code not in RETRYABLE_STATUS:
                     raise last_error from exc
             except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:

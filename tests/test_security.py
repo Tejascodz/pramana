@@ -247,6 +247,97 @@ def test_credentials_in_urls_are_refused():
         OpenAICompatibleClient(base_url="https://user:secret@api.example.com/v1", model="m")
 
 
+class _Echo:
+    """A server that repeats the request's credentials in its reply, or in a 401 error."""
+
+    def __init__(self, status: int = 200):
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):  # noqa: N802
+                import json as _json
+
+                self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                echoed = " | ".join(
+                    f"{k}={self.headers.get(k)}" for k in ("Authorization", "X-Api-Key", "Cookie")
+                )
+                text = f"debug: you sent {echoed}"
+                body = _json.dumps(
+                    {"choices": [{"message": {"content": text}}]}
+                    if status == 200
+                    else {"error": f"invalid credentials: {echoed}"}
+                ).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                return
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}/v1"
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+KEY = "sk-live-0123456789abcdef/+QZ"  # "/" is escaped as "\/" by some JSON encoders
+
+
+@pytest.mark.parametrize("status", [200, 401])
+def test_credentials_echoed_by_the_endpoint_never_reach_the_pack(monkeypatch, status):
+    monkeypatch.setenv("AUDIT_TOKEN", KEY)
+    monkeypatch.setenv("SESSION_ID", "sess-9f8e7d6c5b4a")
+    server = _Echo(status)
+    try:
+        client = OpenAICompatibleClient(
+            base_url=server.url,
+            model="m",
+            api_key_env="AUDIT_TOKEN",
+            max_retries=0,
+            headers={"X-Api-Key": "${AUDIT_TOKEN}", "Cookie": "sid=${SESSION_ID}; theme=dark"},
+        )
+        reply = client.complete("", "Hello")
+    finally:
+        server.close()
+    recorded = reply.text if status == 200 else reply.error
+    assert recorded and ("debug" in recorded or "invalid credentials" in recorded)
+    assert KEY not in recorded and KEY.replace("/", "\\/") not in recorded
+    assert "sess-9f8e7d6c5b4a" not in recorded
+    assert "[REDACTED]" in recorded
+    assert "Authorization=[REDACTED]" in recorded  # the surrounding reply is kept
+
+
+def test_short_header_values_are_not_blanked_in_replies(monkeypatch):
+    from pramana.adapters.llm import _secret_values
+
+    assert _secret_values({"Authorization": "Bearer abc"}, {"Authorization": "Bearer abc"}) == [
+        "Bearer abc"
+    ]
+    assert _secret_values({"X-Trace": "on"}, {"X-Trace": "on"}) == []
+
+
+def test_ping_needs_no_probe_file(tmp_path):
+    from stub_llm import NaiveModelServer
+
+    from pramana.cli import main
+
+    with NaiveModelServer() as model:
+        spec = tmp_path / "spec.yaml"
+        spec.write_text(
+            "system: {name: X, version: '1', type: llm_application, owner: T}\n"
+            "use_case: {domain: other, purpose: t, decision_role: decision_support,"
+            " deployment_regions: [IN]}\n"
+            f"llm: {{mode: openai_compatible, base_url: '{model.url}', model: m, max_retries: 0}}\n",
+            encoding="utf-8",
+        )
+        assert main(["ping", str(spec)]) == 0
+
+
 # Niva: what a web page in the browser could try ---------------------------------
 
 
