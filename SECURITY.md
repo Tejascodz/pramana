@@ -61,6 +61,12 @@ Ollama applies its own origin and host checks; keep them by leaving
   in header values and `api_key_env` names an environment variable; neither is
   ever written to an audit pack. URLs and request bodies are sent exactly as
   written, so environment values cannot end up in them.
+- **Credentials echoed back are blanked.** Every credential Pramana sends (a header
+  named Authorization, X-Api-Key, Api-Key, Cookie or Proxy-Authorization, a header
+  filled from `${VAR}`, or `api_key_env`) is replaced with `[REDACTED]` in each reply
+  and error body before anything is recorded, so an app that repeats the token (a debug
+  echo, an "invalid token ..." error) cannot put it into the pack. Values shorter than
+  8 characters are left as they are, since they would match ordinary words.
 - **Credentials are only sent over https**, or to an endpoint on this computer.
   A spec that would send a key over plain HTTP to another host is refused.
 - **Only `http` and `https` endpoints are accepted.** `file://` and other schemes

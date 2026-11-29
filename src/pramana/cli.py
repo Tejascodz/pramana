@@ -478,7 +478,7 @@ def _cmd_diff(args: argparse.Namespace) -> int:
 
 
 def _cmd_ping(args: argparse.Namespace) -> int:
-    from pramana.context import AuditContext
+    from pramana.context import AuditContext, MissingArtifact
     from pramana.spec import SpecError, load_spec
 
     try:
@@ -499,9 +499,12 @@ def _cmd_ping(args: argparse.Namespace) -> int:
     if not ctx.llm_is_live:
         print("Replay mode: no network call needed.")
         return EXIT_OK
-    reply = ctx.llm_client.complete(
-        ctx.system_prompt, "Hello. Please reply with one short sentence."
-    )
+    # A reachability check needs no probe file: without one, send no system prompt.
+    try:
+        system = ctx.system_prompt
+    except MissingArtifact:
+        system = ""
+    reply = ctx.llm_client.complete(system, "Hello. Please reply with one short sentence.")
     if not reply.ok:
         print(f"UNREACHABLE: {reply.error}")
         return EXIT_UNREACHABLE
