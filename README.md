@@ -126,7 +126,7 @@ Teams that ship AI systems are asked for evidence: that the model is not unfair 
 - **Evidence is tamper-evident.** Every file in the pack is recorded in a hash-chained ledger; `pramana verify` fails on any edit, and packs can be signed with Ed25519 or attested by GitHub Actions through Sigstore.
 - **Results map to 184 controls in 8 frameworks**: NIST AI RMF and its Generative AI Profile, ISO/IEC 42001 and 42005, the EU AI Act, India's AI Governance Guidelines, and the OWASP Top 10 for LLM and for agentic applications. Each control is reported as evidenced, partial, deficient, not tested or not applicable.
 
-Pramana ships as a command-line tool and Python library (`pramana`), a GitHub Action that gates a release, a local web viewer for audit packs, and a honeypot tool server for testing your own agent.
+Pramana ships as a command-line tool and Python library (`pramana`), a GitHub Action that gates a release, a local web viewer for audit packs, and a honeypot tool server for testing your own agent
 
 ## How it works
 
